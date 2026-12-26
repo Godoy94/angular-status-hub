@@ -1,0 +1,226 @@
+<main class="page">
+  <section class="hero" [class]="'hero hero--' + overall().severity" aria-live="polite">
+    <div class="hero__main">
+      <span class="hero__dot" aria-hidden="true"></span>
+      <div>
+        <p class="eyebrow">Visão geral</p>
+        <h1>{{ loading() && states().length === 0 ? 'Consultando provedores…' : overall().label }}</h1>
+        <p class="hero__sub">
+          @if (lastUpdated()) {
+            Última atualização às {{ lastUpdated()!.toLocaleTimeString('pt-BR') }}
+          } @else {
+            Aguardando primeira consulta
+          }
+          · atualização automática a cada 60 s {{ autoRefresh() ? 'ativada' : 'desativada' }}
+        </p>
+      </div>
+    </div>
+    <div class="hero__actions">
+      <button
+        type="button"
+        class="toggle"
+        [class.toggle--on]="autoRefresh()"
+        [attr.aria-pressed]="autoRefresh()"
+        (click)="toggleAutoRefresh()"
+      >
+        ⏱ Auto
+      </button>
+      <button type="button" class="btn" (click)="refresh()" [disabled]="loading()">
+        <span [class.spin]="loading()" aria-hidden="true">↻</span> Atualizar agora
+      </button>
+    </div>
+  </section>
+
+  @if (states().length) {
+    <section class="kpis" aria-label="Indicadores">
+      <article class="kpi">
+        <span>Incidentes ativos</span>
+        <strong>{{ overall().incidents }}</strong>
+      </article>
+      <article class="kpi">
+        <span>Componentes com problema</span>
+        <strong>{{ overall().affectedComponents }}</strong>
+      </article>
+      <article class="kpi">
+        <span>Provedores monitorados</span>
+        <strong>{{ states().length - overall().providersDown }}/{{ states().length }}</strong>
+      </article>
+    </section>
+  }
+
+  <section class="toolbar" aria-label="Filtros">
+    <div class="filters" role="group" aria-label="Filtrar por provedor">
+      <button
+        type="button"
+        class="chip"
+        [class.chip--on]="filter() === 'all'"
+        [attr.aria-pressed]="filter() === 'all'"
+        (click)="setFilter('all')"
+      >
+        Todos
+      </button>
+      @for (p of providers; track p.id) {
+        <button
+          type="button"
+          class="chip"
+          [class.chip--on]="filter() === p.id"
+          [attr.aria-pressed]="filter() === p.id"
+          (click)="setFilter(p.id)"
+        >
+          <span aria-hidden="true">{{ p.icon }}</span> {{ p.name }}
+        </button>
+      }
+    </div>
+    <button
+      type="button"
+      class="toggle"
+      [class.toggle--on]="onlyIssues()"
+      [attr.aria-pressed]="onlyIssues()"
+      (click)="toggleOnlyIssues()"
+    >
+      ⚠ Somente componentes com problema
+    </button>
+  </section>
+
+  @if (loading() && states().length === 0) {
+    <div class="state" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      <p>Carregando status de GitHub, Cloudflare e npm…</p>
+    </div>
+  } @else if (allFailed()) {
+    <div class="state state--error" role="alert">
+      <span aria-hidden="true">⚠️</span>
+      <p>Não foi possível consultar nenhum provedor. Verifique sua conexão e tente novamente.</p>
+      <button type="button" class="btn" (click)="refresh()">Tentar novamente</button>
+    </div>
+  } @else {
+    <section class="providers" aria-label="Provedores">
+      @for (s of visibleStates(); track s.provider.id) {
+        <article class="provider" [class]="'provider provider--' + (s.summary ? indicatorSeverity(s.summary.indicator) : 'unknown')">
+          <header class="provider__head">
+            <span class="provider__icon" aria-hidden="true">{{ s.provider.icon }}</span>
+            <div class="provider__title">
+              <h2>{{ s.provider.name }}</h2>
+              <small>{{ s.provider.category }}</small>
+            </div>
+            @if (s.summary) {
+              <span class="pill" [class]="'pill pill--' + indicatorSeverity(s.summary.indicator)">
+                {{ indicatorLabel(s.summary.indicator) }}
+              </span>
+            }
+          </header>
+
+          @if (s.error) {
+            <div class="provider__error" role="alert">
+              <p>{{ s.error }}</p>
+              <button type="button" class="btn btn--small" (click)="refresh()">Tentar novamente</button>
+            </div>
+          } @else if (s.summary) {
+            <div class="meter" [attr.aria-label]="operationalPercent(s) + '% dos componentes operacionais'">
+              <div class="meter__bar" [style.width.%]="operationalPercent(s)"></div>
+            </div>
+            <p class="provider__meta">
+              {{ counts(s).operational }}/{{ counts(s).total }} componentes operacionais ·
+              {{ s.summary.incidents.length }} incidente(s) ativo(s) · atualizado {{ relativeTime(s.summary.updatedAt, now()) }}
+            </p>
+
+            <ul class="components">
+              @for (c of componentsOf(s); track c.id) {
+                <li class="component">
+                  <span class="dot" [class]="'dot dot--' + componentSeverity(c.status)" aria-hidden="true"></span>
+                  <span class="component__name" [title]="c.description ?? ''">{{ c.name }}</span>
+                  <span class="component__status" [class]="'component__status text--' + componentSeverity(c.status)">
+                    {{ componentLabel(c.status) }}
+                  </span>
+                </li>
+              } @empty {
+                <li class="components__empty">
+                  {{ onlyIssues() ? 'Nenhum componente com problema. 🎉' : 'Nenhum componente listado.' }}
+                </li>
+              }
+            </ul>
+
+            @if (groupsOf(s).length) {
+              <details class="groups">
+                <summary>Grupos de componentes ({{ groupsOf(s).length }})</summary>
+                <ul class="components">
+                  @for (g of groupsOf(s); track g.id) {
+                    <li class="component">
+                      <span class="dot" [class]="'dot dot--' + componentSeverity(g.status)" aria-hidden="true"></span>
+                      <span class="component__name">{{ g.name }}</span>
+                      <span class="component__status">{{ componentLabel(g.status) }}</span>
+                    </li>
+                  }
+                </ul>
+              </details>
+            }
+          }
+        </article>
+      }
+    </section>
+
+    <section class="panel" aria-labelledby="incidents-title">
+      <h2 id="incidents-title">Incidentes ativos</h2>
+      @if (incidents().length === 0) {
+        <div class="state state--empty state--compact">
+          <span aria-hidden="true">✅</span>
+          <p>Nenhum incidente ativo {{ filter() === 'all' ? 'nos provedores monitorados' : 'neste provedor' }}.</p>
+        </div>
+      } @else {
+        <ul class="incidents">
+          @for (i of incidents(); track i.id) {
+            <li class="incident">
+              <button
+                type="button"
+                class="incident__head"
+                [attr.aria-expanded]="expandedIncident() === i.id"
+                (click)="toggleIncident(i.id)"
+              >
+                <span class="incident__provider">{{ i.provider.icon }} {{ i.provider.name }}</span>
+                <strong>{{ i.name }}</strong>
+                <span class="tag">{{ incidentStatusLabel(i.status) }}</span>
+                <span class="tag tag--impact">Impacto: {{ impactLabel(i.impact) }}</span>
+                <span class="incident__time">{{ relativeTime(i.updatedAt, now()) }}</span>
+              </button>
+              @if (expandedIncident() === i.id) {
+                <div class="incident__body">
+                  <p class="muted">Iniciado em {{ formatDateTime(i.startedAt) }}</p>
+                  <ol class="updates">
+                    @for (u of i.updates; track u.id) {
+                      <li>
+                        <span class="tag">{{ incidentStatusLabel(u.status) }}</span>
+                        <time>{{ formatDateTime(u.createdAt) }}</time>
+                        <p>{{ u.body }}</p>
+                      </li>
+                    } @empty {
+                      <li>Sem atualizações publicadas.</li>
+                    }
+                  </ol>
+                  @if (i.shortlink) {
+                    <a [href]="i.shortlink" target="_blank" rel="noopener">Ver incidente na página oficial ↗</a>
+                  }
+                </div>
+              }
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    @if (maintenances().length) {
+      <section class="panel" aria-labelledby="maint-title">
+        <h2 id="maint-title">Manutenções programadas</h2>
+        <ul class="incidents">
+          @for (m of maintenances(); track m.id) {
+            <li class="incident incident--static">
+              <span class="incident__provider">{{ m.provider.icon }} {{ m.provider.name }}</span>
+              <strong>{{ m.name }}</strong>
+              <span class="tag">{{ incidentStatusLabel(m.status) }}</span>
+              <span class="incident__time">{{ formatDateTime(m.startedAt) }}</span>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+  }
+</main>
